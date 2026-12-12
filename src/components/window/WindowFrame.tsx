@@ -10,6 +10,8 @@ interface Props {
   lighting: Lighting;
   /** 0..1: how much snow has gathered on the outer sill. */
   snowPile: number;
+  /** Whether the cat is sitting on the sill. */
+  cat: boolean;
 }
 
 const LEAVES = [
@@ -43,7 +45,7 @@ function snowPath(x0: number, x1: number, baseY: number, maxH: number) {
 }
 
 /** The cosy indoor foreground: frame, glazing bars, sill and a small plant. */
-export function WindowFrame({ width, height, frame, lighting, snowPile }: Props) {
+export function WindowFrame({ width, height, frame, lighting, snowPile, cat }: Props) {
   const { thickness: t, pane, sillTop, sill, apron } = frame;
   const night = lighting.nightness * 0.85 + (1 - lighting.daylight) * 0.1;
   const wood = mix(BASE.wood, BASE.woodNight, night);
@@ -123,6 +125,29 @@ export function WindowFrame({ width, height, frame, lighting, snowPile }: Props)
       <rect x={0} y={sillTop} width={width} height={sill} fill="url(#sw-sill)" />
       <rect x={0} y={sillTop} width={width} height={2} fill={css(scale(sillColor, 1.4))} opacity={0.5} />
       <rect x={0} y={sillTop + sill - 5} width={width} height={5} fill={css(scale(sillColor, 0.62))} />
+
+      {/* The cat hops up from behind the sill, sits looking out, and slips away again. */}
+      <clipPath id="sw-cat-clip">
+        <rect x={0} y={0} width={width} height={sillTop + 3} />
+      </clipPath>
+      <g clipPath="url(#sw-cat-clip)">
+        <g transform={`translate(${width * 0.29} ${sillTop + 3}) scale(${k})`}>
+          <g className="sw-cat" data-here={cat} fill={css(indoor(BASE.cat))}>
+            <path
+              className="sw-cat-tail"
+              d="M13 -5C34 -3 39 -22 29 -31"
+              fill="none"
+              stroke={css(indoor(BASE.cat))}
+              strokeWidth={5}
+              strokeLinecap="round"
+            />
+            <path d="M-16 0C-21 -20 -12 -37 0 -39C12 -37 21 -20 16 0Z" />
+            <circle cx={0} cy={-45} r={11} />
+            <path d="M-10.5 -49L-9 -63L-1.5 -54Z" />
+            <path d="M10.5 -49L9 -63L1.5 -54Z" />
+          </g>
+        </g>
+      </g>
 
       {/* Plant */}
       <g transform={`translate(${potX} ${potY}) scale(${k})`}>

@@ -23,8 +23,12 @@ export interface WeatherNow {
   /** km/h */
   windSpeed: number;
   precipitation: number;
+  /** degrees the wind blows from (0 north, 90 east) */
+  windDirection: number;
   /** metres */
   snowDepth: number;
+  /** cm of snow that fell over the last two days and today */
+  recentSnowfall: number;
   utcOffsetSeconds: number;
 }
 
@@ -36,10 +40,12 @@ export interface Atmosphere {
   fog: number;
   thunder: number;
   wind: number;
+  /** degrees the wind blows from */
+  windDir: number;
   snowCover: boolean;
 }
 
-export const CALM: Atmosphere = { cloud: 0.1, rain: 0, snow: 0, fog: 0, thunder: 0, wind: 5, snowCover: false };
+export const CALM: Atmosphere = { cloud: 0.1, rain: 0, snow: 0, fog: 0, thunder: 0, wind: 5, windDir: 270, snowCover: false };
 
 export const WEATHER_REFRESH_MS = 15 * 60 * 1000;
 
@@ -51,15 +57,20 @@ const forecastSchema = z.object({
     cloud_cover: z.number().nullish(),
     wind_speed_10m: z.number().nullish(),
     precipitation: z.number().nullish(),
+    wind_direction_10m: z.number().nullish(),
     snow_depth: z.number().nullish(),
   }),
+  daily: z.object({ snowfall_sum: z.array(z.number().nullable()) }).optional().catch(undefined),
 });
 
 export async function fetchWeather(place: Place, signal: AbortSignal): Promise<WeatherNow> {
   const params = new URLSearchParams({
     latitude: place.latitude.toFixed(4),
     longitude: place.longitude.toFixed(4),
-    current: "temperature_2m,weather_code,cloud_cover,wind_speed_10m,precipitation,snow_depth",
+    current: "temperature_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,precipitation,snow_depth",
+    daily: "snowfall_sum",
+    past_days: "2",
+    forecast_days: "1",
     timezone: "auto",
   });
   const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, { signal });
@@ -72,7 +83,9 @@ export async function fetchWeather(place: Place, signal: AbortSignal): Promise<W
     cloudCover: c.cloud_cover ?? 0,
     windSpeed: c.wind_speed_10m ?? 0,
     precipitation: c.precipitation ?? 0,
+    windDirection: c.wind_direction_10m ?? 270,
     snowDepth: c.snow_depth ?? 0,
+    recentSnowfall: (data.daily?.snowfall_sum ?? []).reduce<number>((sum, v) => sum + (v ?? 0), 0),
     utcOffsetSeconds: data.utc_offset_seconds,
   };
 }
@@ -175,7 +188,9 @@ export function atmosphereFromWeather(w: WeatherNow): Atmosphere {
     fog: 0,
     thunder: 0,
     wind: Math.max(0, w.windSpeed),
-    snowCover: w.snowDepth > 0.01,
+    windDir: w.windDirection,
+    // Snow is lying if it is measured on the ground, or fell recently and it has stayed cold.
+    snowCover: w.snowDepth > 0.01 || (w.recentSnowfall > 0.5 && w.temperature < 3),
   };
   const c = w.code;
   const amount = (table: Record<number, number>, fallback: number) => table[c] ?? fallback;

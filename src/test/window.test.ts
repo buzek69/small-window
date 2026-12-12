@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { moonPhase, sunPosition } from "@/lib/window/astro";
 import { hourForPreset, phaseOf } from "@/lib/window/sky";
-import { deriveView, NO_DEBUG, seasonFor } from "@/lib/window/view";
+import { deriveView, isWindowLit, NO_DEBUG, seasonFor, windAcross } from "@/lib/window/view";
 import { atmosphereFromWeather, DEFAULT_PLACE, describeWeather, type WeatherNow } from "@/lib/window/weather";
 
 const { latitude, longitude } = DEFAULT_PLACE;
@@ -11,7 +11,9 @@ const weather = (over: Partial<WeatherNow>): WeatherNow => ({
   cloudCover: 0,
   windSpeed: 5,
   precipitation: 0,
+  windDirection: 270,
   snowDepth: 0,
+  recentSnowfall: 0,
   utcOffsetSeconds: 3600,
   ...over,
 });
@@ -70,17 +72,56 @@ describe("the weather drives the scene", () => {
     expect(describeWeather(95)).toBe("thunderstorm");
   });
 
+  const viewAt = (iso: string, w: Partial<WeatherNow> = {}, debug = NO_DEBUG) =>
+    deriveView({
+      nowMs: Date.parse(iso),
+      place: DEFAULT_PLACE,
+      weather: weather(w),
+      debug,
+      fallbackOffsetSeconds: 3600,
+    });
+
   it("lights the house windows after dusk, not at midday", () => {
-    const at = (iso: string) =>
-      deriveView({
-        nowMs: Date.parse(iso),
-        place: DEFAULT_PLACE,
-        weather: weather({}),
-        debug: NO_DEBUG,
-        fallbackOffsetSeconds: 3600,
-      });
-    expect(at("2026-12-12T18:00:00Z").litLevel).toBeGreaterThan(0.9);
-    expect(at("2026-12-12T10:30:00Z").litLevel).toBe(0);
+    expect(viewAt("2026-12-12T18:00:00Z").duskLevel).toBeGreaterThan(0.9);
+    expect(viewAt("2026-12-12T10:30:00Z").duskLevel).toBe(0);
+  });
+
+  it("lets the village go to sleep after midnight and wake before sunrise", () => {
+    const home = { threshold: 0.5, bed: 24.5, wake: 5.5, owl: false };
+    expect(isWindowLit(home, 1, 21)).toBe(true);
+    expect(isWindowLit(home, 1, 0.25)).toBe(true);
+    expect(isWindowLit(home, 1, 0.75)).toBe(false);
+    expect(isWindowLit(home, 1, 3)).toBe(false);
+    expect(isWindowLit(home, 1, 5.75)).toBe(true);
+    expect(isWindowLit({ ...home, owl: true }, 1, 3)).toBe(true);
+    expect(isWindowLit(home, 0.2, 21)).toBe(false);
+  });
+
+  it("smokes the chimneys only below about 10 °C", () => {
+    expect(viewAt("2026-12-12T18:00:00Z", { temperature: 9 }).smoke).toBe(true);
+    expect(viewAt("2026-12-12T18:00:00Z", { temperature: 12 }).smoke).toBe(false);
+  });
+
+  it("blows a west wind to the left and an east wind to the right", () => {
+    expect(windAcross(20, 270)).toBeCloseTo(-20);
+    expect(windAcross(20, 90)).toBeCloseTo(20);
+    expect(windAcross(20, 0)).toBeCloseTo(0);
+  });
+
+  it("covers everything in snow in a cold winter or after recent snowfall", () => {
+    expect(viewAt("2026-12-12T12:00:00Z", { temperature: -4 }).atmosphere.snowCover).toBe(true);
+    expect(viewAt("2026-12-12T12:00:00Z", { temperature: 8 }).atmosphere.snowCover).toBe(false);
+    expect(viewAt("2026-04-02T12:00:00Z", { temperature: 1, recentSnowfall: 6 }).atmosphere.snowCover).toBe(true);
+    expect(viewAt("2026-07-02T12:00:00Z", { temperature: 22 }).atmosphere.snowCover).toBe(false);
+  });
+
+  it("follows the calendar for seasons and lets the debug panel force one", () => {
+    expect(viewAt("2026-04-20T12:00:00Z").season).toBe("spring");
+    expect(viewAt("2026-07-20T12:00:00Z").season).toBe("summer");
+    expect(viewAt("2026-10-20T12:00:00Z").season).toBe("autumn");
+    const forced = viewAt("2026-12-12T12:00:00Z", { temperature: -4, snowDepth: 0.2 }, { ...NO_DEBUG, season: "summer" });
+    expect(forced.season).toBe("summer");
+    expect(forced.atmosphere.snowCover).toBe(false);
   });
 
   it("lets the debug panel force time and weather", () => {
@@ -88,7 +129,7 @@ describe("the weather drives the scene", () => {
       nowMs: Date.parse("2026-12-12T21:00:00Z"),
       place: DEFAULT_PLACE,
       weather: weather({}),
-      debug: { hour: 11.5, weather: "thunderstorm", wind: null },
+      debug: { ...NO_DEBUG, hour: 11.5, weather: "thunderstorm" },
       fallbackOffsetSeconds: 3600,
     });
     expect(view.phase).toBe("day");

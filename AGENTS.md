@@ -37,3 +37,6 @@ use the editor.
 - Scene art colours are daylight values in `palette.ts`, tinted at render time by `Lighting.shade(base, depth)`; never hard-code a lit colour in a layer. UI chrome uses the tokens in `src/styles.css`.
 - Layers are stacked elements (`SkyLayer`, `CloudLayer`, `LandLayer`, `FogLayer`, `WeatherCanvas`, `WindowFrame`). Clouds and fog are separate HTML elements moved with CSS transforms. Why: drifting them inside one big SVG repaints the whole scene every frame.
 - Every animation class is switched off in the `prefers-reduced-motion` block of `src/styles.css`, and `WeatherCanvas` draws one still frame. Add new animations to that block.
+- Wind is signed across the picture (`view.windX`, east is always on the left): smoke, clouds, rain, snow, leaves and tree lean all take it from there. Why: one direction rule for everything.
+- Rare delights (shooting star, birds, cat) are scheduled in `useDelights` and each has a manual trigger wired into `DebugPanel`; new scene state gets a debug override in `DebugState`. Why: the owner previews everything from the D panel.
+- Rare, moving extras are separate HTML elements animated with CSS transforms (`LifeLayer.tsx`), not canvas loops. Why: they cost nothing while idle.

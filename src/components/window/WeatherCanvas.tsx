@@ -8,7 +8,7 @@ interface Props {
   rain: number;
   /** 0..1 */
   snow: number;
-  /** km/h */
+  /** km/h across the picture, signed */
   wind: number;
   /** 0 at night, 1 by day */
   brightness: number;
@@ -113,6 +113,7 @@ export function WeatherCanvas({ width, height, rain, snow, wind, brightness, red
           s.x = Math.random() * width * 1.4 - width * 0.3;
         }
         if (s.x > width + 60) s.x -= width + 120;
+        else if (s.x < -60) s.x += width + 120;
       }
       for (const f of flakes) {
         f.y += (24 + 52 * f.z) * fall * dt;

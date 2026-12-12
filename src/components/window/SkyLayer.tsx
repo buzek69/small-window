@@ -20,7 +20,8 @@ const HORIZON = 570;
 /** Maps a real sky position onto the painting: we look towards the sun's side of the sky. */
 function skyPoint(body: SkyBody, width: number, southern: boolean) {
   let az = body.azimuth;
-  // South of the equator the sun crosses the northern sky, so we face north instead.
+  // South of the equator the sun crosses the northern sky; the picture is mirrored
+  // so that rising is still on the left and setting on the right.
   if (southern) az = 180 - (((az % 360) + 360) % 360);
   const x = width / 2 + clamp(az / 105, -1.3, 1.3) * width * 0.46;
   const a = body.altitude;
@@ -28,15 +29,12 @@ function skyPoint(body: SkyBody, width: number, southern: boolean) {
   return { x, y };
 }
 
+/** The lit part of the moon for a phase (0 new, 0.5 full, 1 new), drawn with its bright limb on the right. */
 function moonShape(r: number, phase: number) {
-  const waxing = phase <= 0.5;
-  const p = waxing ? phase : 1 - phase;
+  const p = phase <= 0.5 ? phase : 1 - phase;
   const rx = Math.abs(Math.cos(2 * Math.PI * p)) * r;
   const sweep = p < 0.25 ? 0 : 1;
-  return {
-    d: `M0 ${-r}A${r} ${r} 0 0 1 0 ${r}A${rx} ${r} 0 0 ${sweep} 0 ${-r}Z`,
-    flip: !waxing,
-  };
+  return `M0 ${-r}A${r} ${r} 0 0 1 0 ${r}A${rx} ${r} 0 0 ${sweep} 0 ${-r}Z`;
 }
 
 export function SkyLayer({ layout, lighting, atmosphere, sun, moon, moonPhase, southern }: Props) {
@@ -50,6 +48,8 @@ export function SkyLayer({ layout, lighting, atmosphere, sun, moon, moonPhase, s
   const moonAlpha =
     smoothstep(-4, 1, moon.altitude) * (0.3 + 0.7 * lighting.nightness) * (1 - hidden * 0.9);
   const shape = moonShape(19, moonPhase);
+  // The bright limb always faces the sun, wherever the sun is (even below the horizon).
+  const towardsSun = (Math.atan2(sunAt.y - moonAt.y, sunAt.x - moonAt.x) * 180) / Math.PI;
   const sunColor = css(lighting.sun);
   const move = (p: { x: number; y: number }) => ({ transform: `translate(${p.x}px, ${p.y}px)` });
 
@@ -109,9 +109,9 @@ export function SkyLayer({ layout, lighting, atmosphere, sun, moon, moonPhase, s
 
       <g className="sw-move" style={move(moonAt)} opacity={moonAlpha}>
         <circle r={80} fill="url(#sw-moon-glow)" />
-        <g transform={`rotate(-18)${shape.flip !== southern ? " scale(-1 1)" : ""}`}>
+        <g transform={`rotate(${towardsSun.toFixed(1)})`}>
           <circle r={19} fill="#f3efdc" opacity={0.1} />
-          <path d={shape.d} fill="#f6f1de" />
+          <path d={shape} fill="#f6f1de" />
         </g>
       </g>
     </svg>

@@ -96,6 +96,7 @@
   --input: oklch(1 0 0 / 20%);
   --ring: oklch(0.83 0.11 78);
   --flash: oklch(0.93 0.03 265);
+  --starlight: oklch(0.97 0.03 95);
   --vignette: oklch(0.15 0.03 45);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
@@ -179,7 +180,7 @@
     opacity 1.8s ease;
 }
 
-.sw-move {
+.sw-layer .sw-move {
   transition:
     transform 1.8s ease,
     opacity 1.8s ease;
@@ -227,11 +228,57 @@
   animation: sw-twinkle 5s ease-in-out infinite;
 }
 
+/* Puffs travel up a thin curl of smoke. */
 .sw-smoke {
+  stroke-dasharray: 8 9;
+  animation: sw-smoke 2.8s linear infinite;
+}
+
+.sw-shooting-star {
+  width: 150px;
+  height: 2px;
+  border-radius: 2px;
   opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--starlight));
+  animation: sw-shooting-star 1.1s ease-out 1;
+}
+
+.sw-flock {
+  position: absolute;
+  left: 0;
+  will-change: transform;
+  transform: translateX(var(--sw-to));
+  animation: sw-drift 28s linear 1 both;
+}
+
+.sw-flap {
   transform-box: fill-box;
-  transform-origin: center;
-  animation: sw-smoke 5.1s ease-out infinite;
+  transform-origin: 50% 100%;
+  animation: sw-flap 0.55s ease-in-out infinite alternate;
+}
+
+.sw-leaf {
+  position: absolute;
+  top: 0;
+  opacity: 0;
+  border-radius: 80% 10% 80% 10%;
+  will-change: transform;
+  animation: sw-leaf 12s linear infinite;
+}
+
+.sw-layer .sw-cat {
+  transform: translateY(72px);
+  transition: transform 0.9s cubic-bezier(0.3, 1.25, 0.5, 1);
+}
+
+.sw-layer .sw-cat[data-here="true"] {
+  transform: none;
+}
+
+.sw-cat-tail {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: sw-cat-tail 3.4s ease-in-out infinite alternate;
 }
 
 .sw-flash {
@@ -302,16 +349,67 @@
 }
 
 @keyframes sw-smoke {
+  to {
+    stroke-dashoffset: -17;
+  }
+}
+
+@keyframes sw-shooting-star {
   0% {
     opacity: 0;
-    transform: translate(0, 0) scale(0.5);
+    transform: translateX(-60px);
   }
-  18% {
-    opacity: 0.5;
+  20% {
+    opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate(var(--sw-smoke-dx, 10px), -58px) scale(2.2);
+    transform: translateX(260px);
+  }
+}
+
+@keyframes sw-flap {
+  from {
+    transform: scaleY(1);
+  }
+  to {
+    transform: scaleY(-0.5);
+  }
+}
+
+@keyframes sw-leaf {
+  0% {
+    opacity: 0;
+    transform: translate(0, -20px) rotate(0deg);
+  }
+  6% {
+    opacity: 1;
+  }
+  25% {
+    transform: translate(calc(var(--sw-leaf-dx) * 0.25 + 20px), 250px) rotate(150deg);
+  }
+  50% {
+    transform: translate(calc(var(--sw-leaf-dx) * 0.5 - 16px), 510px) rotate(260deg);
+  }
+  75% {
+    transform: translate(calc(var(--sw-leaf-dx) * 0.75 + 18px), 770px) rotate(410deg);
+  }
+  94% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--sw-leaf-dx), 1030px) rotate(540deg);
+  }
+}
+
+@keyframes sw-cat-tail {
+  0%,
+  60% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(-9deg);
   }
 }
 
@@ -340,7 +438,23 @@
   .sw-sway,
   .sw-twinkle,
   .sw-smoke,
-  .sw-flash {
+  .sw-flash,
+  .sw-shooting-star,
+  .sw-flock,
+  .sw-flap,
+  .sw-leaf,
+  .sw-cat-tail {
     animation: none;
+  }
+
+  /* The cat simply fades in and out. */
+  .sw-layer .sw-cat {
+    transform: none;
+    opacity: 0;
+    transition: opacity 1.5s ease;
+  }
+
+  .sw-layer .sw-cat[data-here="true"] {
+    opacity: 1;
   }
 }

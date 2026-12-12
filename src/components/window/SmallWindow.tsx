@@ -2,7 +2,7 @@ import { Volume2, VolumeX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNow, useReducedMotion, useViewportSize } from "@/hooks/use-environment";
 import { usePlace } from "@/hooks/use-place";
-import { useAmbientSound, useLightning, useSnowPile } from "@/hooks/use-scene-effects";
+import { useAmbientSound, useDelights, useLightning, useSnowPile } from "@/hooks/use-scene-effects";
 import { useWeather } from "@/hooks/use-weather";
 import { frameMetrics, sceneTransform } from "@/lib/window/frame";
 import { buildScene } from "@/lib/window/scene-layout";
@@ -12,6 +12,7 @@ import { CloudLayer } from "./CloudLayer";
 import { DebugPanel } from "./DebugPanel";
 import { FogLayer } from "./FogLayer";
 import { LandLayer } from "./LandLayer";
+import { FallingLeaves, SkyLife } from "./LifeLayer";
 import { SkyLayer } from "./SkyLayer";
 import { WeatherCanvas } from "./WeatherCanvas";
 import { WindowFrame } from "./WindowFrame";
@@ -57,6 +58,12 @@ export function SmallWindow() {
   );
   const sound = useAmbientSound(soundMix);
   const strikes = useLightning(atmosphere.thunder > 0.1 && !reduced, sound.thunder);
+  const delights = useDelights({
+    clearNight: lighting.starAlpha > 0.6,
+    clearDay: lighting.daylight > 0.8 && atmosphere.cloud < 0.6 && lighting.murk < 0.1 && !falling,
+    night: lighting.nightness > 0.7,
+    reduced,
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -86,21 +93,40 @@ export function SmallWindow() {
           moonPhase={view.moonPhase}
           southern={view.southern}
         />
-        <CloudLayer layout={layout} lighting={lighting} atmosphere={atmosphere} transform={transform} />
+        <CloudLayer
+          layout={layout}
+          lighting={lighting}
+          atmosphere={atmosphere}
+          transform={transform}
+          windX={view.windX}
+        />
+        <SkyLife
+          width={layout.width}
+          transform={transform}
+          lighting={lighting}
+          star={delights.star}
+          flock={delights.flock}
+        />
         <LandLayer
           layout={layout}
           lighting={lighting}
           atmosphere={atmosphere}
           season={view.season}
-          litLevel={view.litLevel}
+          duskLevel={view.duskLevel}
+          localHour={view.localHour}
+          windX={view.windX}
+          smoke={view.smoke}
         />
+        {view.season === "autumn" && (
+          <FallingLeaves width={layout.width} transform={transform} lighting={lighting} windX={view.windX} />
+        )}
         <FogLayer layout={layout} lighting={lighting} transform={transform} />
         <WeatherCanvas
           width={vw}
           height={sceneHeight}
           rain={atmosphere.rain}
           snow={atmosphere.snow}
-          wind={atmosphere.wind}
+          wind={view.windX}
           brightness={lighting.daylight}
           reduced={reduced}
         />
@@ -109,7 +135,14 @@ export function SmallWindow() {
         <div className="sw-vignette" />
       </div>
 
-      <WindowFrame width={vw} height={vh} frame={frame} lighting={lighting} snowPile={snowPile} />
+      <WindowFrame
+        width={vw}
+        height={vh}
+        frame={frame}
+        lighting={lighting}
+        snowPile={snowPile}
+        cat={delights.cat}
+      />
 
       <footer className="absolute inset-x-0 bottom-0">
         <div
@@ -121,7 +154,7 @@ export function SmallWindow() {
               place={place}
               status={status}
               time={formatLocalTime(view.timeMs, view.utcOffsetSeconds)}
-              temperature={weather.data ? formatTemperature(weather.data.temperature) : null}
+              temperature={view.temperature === null ? null : formatTemperature(view.temperature)}
               words={weather.isError && !debug.weather ? "weather is out of reach" : view.words}
               onChoose={choose}
             />
@@ -154,7 +187,11 @@ export function SmallWindow() {
             debug={debug}
             view={view}
             place={place}
+            catHere={delights.cat}
             onChange={setDebug}
+            onShootingStar={delights.shootStar}
+            onBirds={delights.sendBirds}
+            onCat={delights.toggleCat}
             onClose={() => setDebugOpen(false)}
           />
         </div>

@@ -9,6 +9,12 @@ export interface Win {
   x: number;
   y: number;
   threshold: number;
+  /** Hour the light goes out, 23..26 (26 is 02:00). */
+  bed: number;
+  /** Hour the light comes back on before sunrise. */
+  wake: number;
+  /** Night owls keep their light on all night. */
+  owl: boolean;
 }
 export interface House {
   x: number;
@@ -137,6 +143,8 @@ function ridgePath(width: number, y: (x: number) => number, step: number) {
   return `${d}L${width + 80} ${SCENE_HEIGHT}Z`;
 }
 
+const HABITS = { bed: 24, wake: 5.5, owl: false };
+
 function makeHouse(rng: Rng, x: number, y: number, far: boolean): House {
   const w = between(rng, 44, 66);
   const h = between(rng, 30, 44);
@@ -144,10 +152,10 @@ function makeHouse(rng: Rng, x: number, y: number, far: boolean): House {
   const winY = -h * 0.66;
   const windows: Win[] = two
     ? [
-        { x: -w * 0.27, y: winY, threshold: between(rng, 0.08, 0.95) },
-        { x: w * 0.27, y: winY, threshold: between(rng, 0.08, 0.95) },
+        { ...HABITS, x: -w * 0.27, y: winY, threshold: between(rng, 0.08, 0.95) },
+        { ...HABITS, x: w * 0.27, y: winY, threshold: between(rng, 0.08, 0.95) },
       ]
-    : [{ x: -w * 0.2, y: winY, threshold: between(rng, 0.08, 0.95) }];
+    : [{ ...HABITS, x: -w * 0.2, y: winY, threshold: between(rng, 0.08, 0.95) }];
   return {
     x,
     y,
@@ -178,9 +186,9 @@ function makeChurch(x: number, y: number): House {
     roof: 0,
     style: "church",
     windows: [
-      { x: -4, y: -30, threshold: 0.12 },
-      { x: 14, y: -30, threshold: 0.3 },
-      { x: -31, y: -70, threshold: 0.05 },
+      { ...HABITS, x: -4, y: -30, threshold: 0.12 },
+      { ...HABITS, x: 14, y: -30, threshold: 0.3 },
+      { ...HABITS, x: -31, y: -70, threshold: 0.05, owl: true },
     ],
     doorX: 0,
     chimney: false,
@@ -214,6 +222,18 @@ const buildFixed = () => {
     const h = makeHouse(rng, x, farHillY(x) + 3, true);
     h.windows = h.windows.slice(0, 1);
     farHouses.push(h);
+  }
+
+  // Habits of the villagers: who smokes the chimney, who goes to bed when.
+  const life = mulberry32(77);
+  for (const h of [...houses, ...farHouses]) {
+    if (h.chimney && !h.smoke && Math.abs(h.x) >= 420 && life() < 0.4) h.smoke = true;
+    for (const win of h.windows) {
+      if (win.owl) continue;
+      win.bed = 23 + life() * 3;
+      win.wake = 4.5 + life() * 2;
+      win.owl = life() < 0.08;
+    }
   }
 
   const midTrees: Tree[] = [];

@@ -4,6 +4,7 @@ import { SCENE_HEIGHT } from "@/lib/window/frame";
 import type { Lighting } from "@/lib/window/lighting";
 import { BASE, pick, type Season } from "@/lib/window/palette";
 import type { House, SceneLayout, Tree } from "@/lib/window/scene-layout";
+import { isWindowLit } from "@/lib/window/view";
 import type { Atmosphere } from "@/lib/window/weather";
 
 interface Props {
@@ -11,7 +12,11 @@ interface Props {
   lighting: Lighting;
   atmosphere: Atmosphere;
   season: Season;
-  litLevel: number;
+  duskLevel: number;
+  localHour: number;
+  /** km/h across the picture, signed */
+  windX: number;
+  smoke: boolean;
 }
 
 /** How far away each layer is: 0 is right outside, 1 is the horizon. */
@@ -45,7 +50,8 @@ function buildPaint(lighting: Lighting, snowCover: boolean, season: Season) {
     nearHill: ground(scale(grass, 0.82), DEPTH.near, 0.9),
     trees: { far: trees(DEPTH.farHill), mid: trees(DEPTH.mid), near: trees(DEPTH.near) },
     windowLit: css(mix(BASE.windowLit, lighting.haze, lighting.murk * 0.35)),
-    smoke: tint(BASE.snow, 0.3),
+    // Smoke is a warm grey, lifted a little so it still reads against snow and at night.
+    smoke: css(mix(lighting.shade(BASE.smoke, 0.2), WHITE, 0.2)),
   };
 }
 type Paint = ReturnType<typeof buildPaint>;
@@ -82,7 +88,19 @@ function TreeShape({ tree, paint, bare, snow }: { tree: Tree; paint: TreePaint; 
     );
   } else if (bare) {
     const twig = (x1: number, y1: number, x2: number, y2: number, w: number) => (
-      <line x1={x1 * h} y1={y1 * h} x2={x2 * h} y2={y2 * h} strokeWidth={w * h} />
+      <>
+        <line x1={x1 * h} y1={y1 * h} x2={x2 * h} y2={y2 * h} strokeWidth={w * h} />
+        {snow && x1 !== x2 && (
+          <line
+            x1={x1 * h}
+            y1={(y1 - w * 0.55) * h}
+            x2={x2 * h}
+            y2={(y2 - w * 0.55) * h}
+            strokeWidth={w * h * 0.55}
+            stroke={paint.snow}
+          />
+        )}
+      </>
     );
     body = (
       <g stroke={paint.foliage[tree.tone % 3] ?? paint.trunk} strokeLinecap="round" fill="none">
@@ -123,7 +141,17 @@ function TreeShape({ tree, paint, bare, snow }: { tree: Tree; paint: TreePaint; 
   );
 }
 
-function HouseShape({ house, paint, litLevel, snow }: { house: House; paint: Paint; litLevel: number; snow: boolean }) {
+interface HouseProps {
+  house: House;
+  paint: Paint;
+  duskLevel: number;
+  localHour: number;
+  snow: boolean;
+  /** Path of the smoke plume, or null when nobody is heating. */
+  plume: string | null;
+}
+
+function HouseShape({ house, paint, duskLevel, localHour, snow, plume }: HouseProps) {
   const { w, h, roofH } = house;
   const depth = house.far ? DEPTH.farHill : DEPTH.mid;
   const church = house.style === "church";
@@ -168,7 +196,7 @@ function HouseShape({ house, paint, litLevel, snow }: { house: House; paint: Pai
       )}
       <rect x={house.doorX - 4} y={-14} width={8} height={16} rx={church ? 4 : 1} fill={paint.tint(BASE.door, depth)} />
       {house.windows.map((win, i) => {
-        const lit = litLevel > win.threshold;
+        const lit = isWindowLit(win, duskLevel, localHour);
         return (
           <g key={i}>
             <circle cx={win.x} cy={win.y + 4.5} r={15} fill="url(#sw-window-glow)" opacity={lit ? 1 : 0} />
@@ -184,10 +212,15 @@ function HouseShape({ house, paint, litLevel, snow }: { house: House; paint: Pai
         );
       })}
       {house.smoke && (
-        <g transform={`translate(${w * 0.18 + 3.5} ${-h - roofH * 0.8})`} fill={paint.smoke}>
-          {[0, 1, 2].map((i) => (
-            <circle key={i} r={5} className="sw-smoke" style={{ animationDelay: `${-i * 1.7}s` }} />
-          ))}
+        <g
+          transform={`translate(${w * 0.18 + 3.5} ${-h - roofH * 0.8})`}
+          fill="none"
+          stroke="url(#sw-smoke-fade)"
+          strokeLinecap="round"
+          opacity={plume ? 1 : 0}
+        >
+          <path d={plume ?? "M0 0"} strokeWidth={2} opacity={0.45} />
+          <path d={plume ?? "M0 0"} strokeWidth={4.5} opacity={0.6} className="sw-smoke" />
         </g>
       )}
       {snow && !church && house.style === "side" && (
@@ -197,17 +230,30 @@ function HouseShape({ house, paint, litLevel, snow }: { house: House; paint: Pai
   );
 }
 
-export function LandLayer({ layout, lighting, atmosphere, season, litLevel }: Props) {
+/** A thin curl of smoke that leans further over the harder the wind blows. */
+function plumePath(windX: number) {
+  const dx = clamp(windX * 1.5, -90, 90);
+  const rise = 64 - Math.min(34, Math.abs(windX) * 0.6);
+  const curl = dx >= 0 ? 6 : -6;
+  return (
+    `M0 0C4 ${-rise * 0.2} ${-5 + dx * 0.1} ${-rise * 0.38} ${dx * 0.3} ${-rise * 0.55}` +
+    `S${dx * 0.7 + curl} ${-rise * 0.8} ${dx} ${-rise}`
+  );
+}
+
+export function LandLayer({ layout, lighting, atmosphere, season, duskLevel, localHour, windX, smoke }: Props) {
   const snow = atmosphere.snowCover;
   const paint = useMemo(() => buildPaint(lighting, snow, season), [lighting, snow, season]);
   const bare = season === "winter";
   const { width } = layout;
   const wind = atmosphere.wind;
+  const lean = windX < 0 ? -1 : 1;
   const vars = {
-    "--sw-sway-amp": `${clamp(0.5 + wind * 0.11, 0.5, 7)}deg`,
+    "--sw-sway-amp": `${lean * clamp(0.5 + wind * 0.11, 0.5, 7)}deg`,
     "--sw-sway-dur": `${clamp(5 - wind * 0.06, 1.5, 5)}s`,
-    "--sw-smoke-dx": `${clamp(6 + wind * 1.3, 6, 70)}px`,
   } as CSSProperties;
+  const plume = smoke ? plumePath(windX) : null;
+  const houseProps = { paint, duskLevel, localHour, snow, plume };
 
   const gradient = (id: string, c: { top: string; bottom: string }, stop = 0.5) => (
     <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
@@ -235,6 +281,10 @@ export function LandLayer({ layout, lighting, atmosphere, season, litLevel }: Pr
           <stop offset="0.45" stopColor={paint.snowCap} stopOpacity="0.75" />
           <stop offset="1" stopColor={paint.snowCap} stopOpacity="0" />
         </linearGradient>
+        <linearGradient id="sw-smoke-fade" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0" stopColor={paint.smoke} stopOpacity="0.9" />
+          <stop offset="1" stopColor={paint.smoke} stopOpacity="0" />
+        </linearGradient>
         <radialGradient id="sw-window-glow">
           <stop offset="0" stopColor={paint.windowLit} stopOpacity="0.55" />
           <stop offset="1" stopColor={paint.windowLit} stopOpacity="0" />
@@ -250,13 +300,13 @@ export function LandLayer({ layout, lighting, atmosphere, season, litLevel }: Pr
         <TreeShape key={i} tree={t} paint={paint.trees.far} bare={bare} snow={snow} />
       ))}
       {layout.farHouses.map((h, i) => (
-        <HouseShape key={i} house={h} paint={paint} litLevel={litLevel} snow={snow} />
+        <HouseShape key={i} house={h} {...houseProps} />
       ))}
 
       <path d={layout.midHill} fill="url(#sw-mid-hill)" />
       {layout.mid.map((entry, i) =>
         entry.type === "house" ? (
-          <HouseShape key={i} house={entry.item} paint={paint} litLevel={litLevel} snow={snow} />
+          <HouseShape key={i} house={entry.item} {...houseProps} />
         ) : (
           <TreeShape key={i} tree={entry.item} paint={paint.trees.mid} bare={bare} snow={snow} />
         ),

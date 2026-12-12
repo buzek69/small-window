@@ -10,13 +10,15 @@ interface Props {
   lighting: Lighting;
   atmosphere: Atmosphere;
   transform: SceneTransform;
+  /** km/h across the picture, signed */
+  windX: number;
 }
 
 /**
  * Each cloud is its own little element so the browser can slide it across
  * the sky without repainting the whole scene.
  */
-export function CloudLayer({ layout, lighting, atmosphere, transform }: Props) {
+export function CloudLayer({ layout, lighting, atmosphere, transform, windX }: Props) {
   const { width } = layout;
   const light = css(lighting.cloudLight);
   const shade = css(lighting.cloudShade);
@@ -48,8 +50,9 @@ export function CloudLayer({ layout, lighting, atmosphere, transform }: Props) {
       </svg>
       {layout.clouds.map((cloud, i) => {
         const w = CLOUD_BOX.w * cloud.scale;
-        const from = -w - 40;
-        const to = width + 40;
+        const leftwards = windX < 0;
+        const from = leftwards ? width + 40 : -w - 40;
+        const to = leftwards ? -w - 40 : width + 40;
         const duration = clamp((230 / pace) * cloud.speed, 36, 420);
         const style = {
           top: cloud.y,
