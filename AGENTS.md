@@ -28,3 +28,12 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Small Window architecture
+
+- Everything runs in the browser; `src/routes/index.tsx` renders `SmallWindow` inside `<ClientOnly>`. Why: the view depends on the visitor's clock, place and screen, and there is no backend.
+- Pure logic lives in `src/lib/window/` (astro, sky, lighting, weather, scene-layout, view, audio) and stays free of React. Why: it is unit-tested in `src/test/window.test.ts`.
+- `deriveView()` in `src/lib/window/view.ts` is the single place that turns time + place + weather + debug overrides into what is drawn. Why: real and forced states must follow the same path.
+- Scene art colours are daylight values in `palette.ts`, tinted at render time by `Lighting.shade(base, depth)`; never hard-code a lit colour in a layer. UI chrome uses the tokens in `src/styles.css`.
+- Layers are stacked elements (`SkyLayer`, `CloudLayer`, `LandLayer`, `FogLayer`, `WeatherCanvas`, `WindowFrame`). Clouds and fog are separate HTML elements moved with CSS transforms. Why: drifting them inside one big SVG repaints the whole scene every frame.
+- Every animation class is switched off in the `prefers-reduced-motion` block of `src/styles.css`, and `WeatherCanvas` draws one still frame. Add new animations to that block.
