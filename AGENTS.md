@@ -40,3 +40,4 @@ use the editor.
 - Wind is signed across the picture (`view.windX`, east is always on the left): smoke, clouds, rain, snow, leaves and tree lean all take it from there. Why: one direction rule for everything.
 - Rare delights (shooting star, birds, cat) are scheduled in `useDelights` and each has a manual trigger wired into `DebugPanel`; new scene state gets a debug override in `DebugState`. Why: the owner previews everything from the D panel.
 - Rare, moving extras are separate HTML elements animated with CSS transforms (`LifeLayer.tsx`), not canvas loops. Why: they cost nothing while idle.
+- Naming "here" goes through `nameForCoordinates` in `weather.ts`: a chain of lookups where each step may fail quietly, and the pure pickers (`mostLocalName`, `localNameFromAddress`) decide which name wins. Why: reverse-geocoders disagree on what is a town and what is a district.

@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import { moonPhase, sunPosition } from "@/lib/window/astro";
 import { hourForPreset, phaseOf } from "@/lib/window/sky";
 import { deriveView, isWindowLit, NO_DEBUG, seasonFor, windAcross } from "@/lib/window/view";
-import { atmosphereFromWeather, DEFAULT_PLACE, describeWeather, type WeatherNow } from "@/lib/window/weather";
+import {
+  atmosphereFromWeather,
+  DEFAULT_PLACE,
+  describeWeather,
+  localNameFromAddress,
+  mostLocalName,
+  type WeatherNow,
+} from "@/lib/window/weather";
 
 const { latitude, longitude } = DEFAULT_PLACE;
 const weather = (over: Partial<WeatherNow>): WeatherNow => ({
@@ -19,7 +26,7 @@ const weather = (over: Partial<WeatherNow>): WeatherNow => ({
 });
 
 describe("the sky follows the real sun", () => {
-  it("puts the midsummer noon sun high over Kežmarok", () => {
+  it("puts the midsummer noon sun high over Poliakovce", () => {
     const sun = sunPosition(new Date("2026-06-21T10:40:00Z"), latitude, longitude);
     expect(sun.altitude).toBeGreaterThan(63);
     expect(sun.altitude).toBeLessThan(65.5);
@@ -140,5 +147,48 @@ describe("the weather drives the scene", () => {
   it("flips the seasons south of the equator", () => {
     expect(seasonFor(11, 49)).toBe("winter");
     expect(seasonFor(11, -34)).toBe("summer");
+  });
+});
+
+describe("the caption names the most local place", () => {
+  it("falls back to Poliakovce when location is off", () => {
+    expect(DEFAULT_PLACE.name).toBe("Poliakovce");
+    expect(DEFAULT_PLACE.latitude).toBeCloseTo(49.255, 2);
+    expect(DEFAULT_PLACE.longitude).toBeCloseTo(21.406, 2);
+  });
+
+  it("prefers a city or locality over the district", () => {
+    expect(mostLocalName({ city: "Bardejov", locality: "Okres Bardejov" })).toEqual({ name: "Bardejov", broad: false });
+    expect(mostLocalName({ city: "", locality: "Zborov" })).toEqual({ name: "Zborov", broad: false });
+  });
+
+  it("picks the village out of the wider areas when only a district is named", () => {
+    const found = mostLocalName({
+      city: "",
+      locality: "Okres Bardejov",
+      areas: [
+        { name: "Slovakia", description: "country in Central Europe", order: 2 },
+        { name: "Region of Prešov", description: "region of Slovakia", order: 4 },
+        { name: "Okres Bardejov", description: "district of Slovakia", order: 6 },
+        { name: "Poliakovce", description: "village in Bardejov District", order: 7 },
+      ],
+      tooWide: ["Slovakia"],
+    });
+    expect(found).toEqual({ name: "Poliakovce", broad: false });
+  });
+
+  it("uses the district only as a last fallback, and says so", () => {
+    expect(mostLocalName({ city: "", locality: "Okres Bardejov", tooWide: ["Slovakia"] })).toEqual({
+      name: "Okres Bardejov",
+      broad: true,
+    });
+    expect(mostLocalName({})).toBeNull();
+  });
+
+  it("reads the village from an OpenStreetMap address before any district", () => {
+    expect(
+      localNameFromAddress({ village: "Poliakovce", district: "District of Bardejov", country: "Slovakia" }),
+    ).toBe("Poliakovce");
+    expect(localNameFromAddress({ district: "District of Bardejov", country: "Slovakia" })).toBeNull();
   });
 });

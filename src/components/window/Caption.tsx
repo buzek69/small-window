@@ -31,7 +31,7 @@ function PlaceSearch({ refused, onChoose }: { refused: boolean; onChoose: (place
     <div className="absolute bottom-full left-0 mb-3 w-60 max-w-[78vw] rounded-2xl border border-border bg-card/85 p-2.5 text-card-foreground shadow-xl backdrop-blur-md">
       {refused && (
         <p className="mb-2 px-1 text-[11px] leading-snug text-muted-foreground italic">
-          Location is off, so this is Kežmarok. Look out of another window:
+          Location is off, so this is Poliakovce. Look out of another window:
         </p>
       )}
       <label className="sr-only" htmlFor="sw-place-search">

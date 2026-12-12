@@ -10,10 +10,10 @@ export interface Place {
 }
 
 export const DEFAULT_PLACE: Place = {
-  name: "Kežmarok",
+  name: "Poliakovce",
   region: "Slovakia",
-  latitude: 49.1383,
-  longitude: 20.4292,
+  latitude: 49.2553,
+  longitude: 21.4064,
 };
 
 export interface WeatherNow {
@@ -110,8 +110,8 @@ export interface PlaceResult extends Place {
   detail: string;
 }
 
-export async function searchPlaces(query: string, signal: AbortSignal): Promise<PlaceResult[]> {
-  const params = new URLSearchParams({ name: query, count: "5", language: "en", format: "json" });
+export async function searchPlaces(query: string, signal: AbortSignal, count = 5): Promise<PlaceResult[]> {
+  const params = new URLSearchParams({ name: query, count: String(count), language: "en", format: "json" });
   const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal });
   if (!res.ok) throw new Error(`Place search failed (${res.status})`);
   const data = geocodeSchema.parse(await res.json());
@@ -129,10 +129,95 @@ const reverseSchema = z.object({
   city: z.string().nullish(),
   locality: z.string().nullish(),
   countryName: z.string().nullish(),
+  principalSubdivision: z.string().nullish(),
+  localityInfo: z
+    .object({
+      administrative: z
+        .array(
+          z.object({
+            name: z.string(),
+            description: z.string().nullish(),
+            order: z.number().nullish(),
+          }),
+        )
+        .nullish(),
+    })
+    .nullish()
+    .catch(undefined),
 });
 
-/** Open-Meteo has no reverse lookup, so the place name for "here" comes from BigDataCloud's free client endpoint. */
-export async function nameForCoordinates(latitude: number, longitude: number) {
+const osmSchema = z.object({
+  address: z.record(z.string(), z.string()).nullish(),
+});
+
+/** Words that mark a district, county or region rather than a village or town. */
+const BROAD_WORDS =
+  "okres|kraj|district|county|region|province|state|oblast|powiat|gmina|bezirk|landkreis|kreis|arrondissement|departement|département|department|prefecture|municipality";
+const BROAD_NAME = new RegExp(`(^|\\s)(${BROAD_WORDS})(\\s|$)`, "i");
+const BROAD_DESCRIPTION = new RegExp(`^(the\\s+)?(${BROAD_WORDS}|country|continent|sovereign|republic|kingdom)`, "i");
+
+export const isBroadArea = (name: string) => BROAD_NAME.test(name);
+
+/** "Okres Bardejov" and "District of Bardejov" both become "Bardejov". */
+const withoutBroadWords = (name: string) =>
+  name
+    .replace(new RegExp(`(^|\\s)(${BROAD_WORDS}|of)(?=\\s|$)`, "gi"), " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export interface NamedAreas {
+  city?: string | null | undefined;
+  locality?: string | null | undefined;
+  /** Larger areas the place sits in, in any order; a higher `order` is more local. */
+  areas?: { name: string; description?: string | null | undefined; order?: number | null | undefined }[];
+  /** Names that are certainly too wide, such as the country. */
+  tooWide?: (string | null | undefined)[];
+}
+
+/**
+ * The most local name on offer: a village, locality or city first, and a
+ * district or region (`broad: true`) only when nothing smaller is named.
+ */
+export function mostLocalName(named: NamedAreas): { name: string; broad: boolean } | null {
+  const tooWide = new Set(named.tooWide?.filter(Boolean));
+  const direct = [named.city, named.locality].filter((n): n is string => Boolean(n));
+  const local = direct.find((n) => !isBroadArea(n) && !tooWide.has(n));
+  if (local) return { name: local, broad: false };
+
+  const smallestFirst = [...(named.areas ?? [])].sort((a, b) => (b.order ?? 0) - (a.order ?? 0));
+  const area = smallestFirst.find(
+    (a) => !isBroadArea(a.name) && !tooWide.has(a.name) && !BROAD_DESCRIPTION.test(a.description ?? ""),
+  );
+  if (area) return { name: area.name, broad: false };
+
+  const fallback = direct[0];
+  return fallback ? { name: fallback, broad: true } : null;
+}
+
+/** OpenStreetMap address parts, most wanted first. */
+const OSM_LOCAL_KEYS = ["village", "town", "city", "hamlet", "isolated_dwelling", "locality"] as const;
+
+export function localNameFromAddress(address: Record<string, string>): string | null {
+  for (const key of OSM_LOCAL_KEYS) {
+    const name = address[key];
+    if (name) return name;
+  }
+  return null;
+}
+
+function kmBetween(aLat: number, aLon: number, bLat: number, bLon: number) {
+  const rad = Math.PI / 180;
+  const h =
+    Math.sin(((bLat - aLat) * rad) / 2) ** 2 +
+    Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(((bLon - aLon) * rad) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+/** A district's main town only stands in for "here" when it is this close. */
+const NEAREST_TOWN_WITHIN_KM = 30;
+
+/** BigDataCloud's free client endpoint: usually names the town, sometimes only the district. */
+async function areasFromBigDataCloud(latitude: number, longitude: number) {
   const params = new URLSearchParams({
     latitude: String(latitude),
     longitude: String(longitude),
@@ -141,8 +226,61 @@ export async function nameForCoordinates(latitude: number, longitude: number) {
   const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?${params}`);
   if (!res.ok) return null;
   const data = reverseSchema.parse(await res.json());
-  const name = data.city || data.locality;
-  return name ? { name, region: data.countryName ?? null } : null;
+  const found = mostLocalName({
+    city: data.city,
+    locality: data.locality,
+    areas: data.localityInfo?.administrative ?? [],
+    tooWide: [data.countryName, data.principalSubdivision],
+  });
+  return found ? { ...found, region: data.countryName ?? null } : null;
+}
+
+/** OpenStreetMap's lookup knows villages by name; asked only when the first answer is a district. */
+async function villageFromOpenStreetMap(latitude: number, longitude: number) {
+  const params = new URLSearchParams({
+    format: "jsonv2",
+    lat: String(latitude),
+    lon: String(longitude),
+    zoom: "14",
+    "accept-language": "en",
+  });
+  const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`);
+  if (!res.ok) return null;
+  const { address } = osmSchema.parse(await res.json());
+  if (!address) return null;
+  const name = localNameFromAddress(address);
+  return name ? { name, region: address["country"] ?? null } : null;
+}
+
+/** Open-Meteo can only search by name, so look the district's own name up and keep the nearest hit. */
+async function nearestTownFromOpenMeteo(district: string, latitude: number, longitude: number) {
+  const query = withoutBroadWords(district);
+  if (query.length < 2) return null;
+  const results = await searchPlaces(query, new AbortController().signal, 10);
+  // Only the town the district is named after: a neighbouring village's name would be plainly wrong.
+  const nearest = results
+    .filter((r) => r.name.toLowerCase() === query.toLowerCase())
+    .map((r) => ({ ...r, km: kmBetween(latitude, longitude, r.latitude, r.longitude) }))
+    .sort((a, b) => a.km - b.km)[0];
+  return nearest && nearest.km <= NEAREST_TOWN_WITHIN_KM ? { name: nearest.name, region: nearest.region } : null;
+}
+
+/**
+ * The place name for "here". Open-Meteo has no reverse lookup, so this asks
+ * BigDataCloud first and prefers the most local name it gives. When that is
+ * only a district, it tries OpenStreetMap for the village, then the nearest
+ * Open-Meteo town, and shows the district only as a last resort.
+ */
+export async function nameForCoordinates(latitude: number, longitude: number) {
+  const first = await areasFromBigDataCloud(latitude, longitude).catch(() => null);
+  if (first && !first.broad) return { name: first.name, region: first.region };
+
+  const village = await villageFromOpenStreetMap(latitude, longitude).catch(() => null);
+  if (village) return village;
+
+  if (!first) return null;
+  const town = await nearestTownFromOpenMeteo(first.name, latitude, longitude).catch(() => null);
+  return town ?? { name: first.name, region: first.region };
 }
 
 /** WMO weather codes, as used by Open-Meteo, in plain words. */
